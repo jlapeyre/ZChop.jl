@@ -95,9 +95,7 @@ Mutating version of `nchop`.
 See also `zchop` and `zchop!`.
 """
 function nchop!(x, args...; digits=NDIGITS, sigdigits=nothing, kwargs...)
-    if sigdigits != nothing
-        digits = nothing
-    end
+    isnothing(sigdigits) || (digits = nothing)
     return applyf!(round, x, args...; digits=digits, sigdigits=sigdigits, kwargs...)
 end
 
