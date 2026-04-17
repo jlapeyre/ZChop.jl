@@ -1,3 +1,17 @@
+@testset "Set support for zchop and nchop" begin
+    @test zchop(Set([1.0, 0.0, 1e-16])) == Set([1.0, 0.0])
+    s = Set([1e-16, 2.0])
+    r = zchop!(s)
+    @test r === s
+    @test s == Set([0.0, 2.0])
+
+    @test zchop(Set([1e-16 + 1e-16im, 1 + 0im])) == Set([0 + 0im, 1 + 0im])
+    @test zchop(Set([1e-16, "a"])) == Set([0.0, "a"])
+
+    @test nchop(Set([1.2344, 1.2346, 2.0]); digits=3) == Set([1.234, 1.235, 2.0])
+    @test nchop(Set([12345.6, "a"]); sigdigits=3) == Set([12300.0, "a"])
+end
+
 @testset "NaN preserved" begin
     @test isnan(zchop(NaN))
     @test isnan(real(zchop(complex(NaN, 1.0))))

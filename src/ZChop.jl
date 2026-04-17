@@ -13,6 +13,7 @@ const PassAtom = Union{AbstractString, AbstractChar, Symbol, Number}
 _copy(x) = deepcopy(x)
 _copy(x::PassAtom) = x
 _copy(x::Array{<:Number}) = copy(x)
+_copy(x::Set) = copy(x)
 
 #### applyf!
 
@@ -43,6 +44,45 @@ function applyf!(func, nt::NamedTuple, args...; kwargs...)
     names = keys(nt)
     vals = map(v -> applyf!(func, v, args...; kwargs...), values(nt))
     return NamedTuple{names}(vals)
+end
+
+function zchop(s::Set, eps::Real=ZEPS)
+    need = false
+    for v in s
+        nv = v isa Real ? _zchop!(v, eps) : v isa Complex ? complex(_zchop!(real(v), eps), _zchop!(imag(v), eps)) : zchop(v, eps)
+        if !isequal(nv, v)
+            need = true
+            break
+        end
+    end
+    need || return s
+    return Set(v isa Real ? _zchop!(v, eps) : v isa Complex ? complex(_zchop!(real(v), eps), _zchop!(imag(v), eps)) : zchop(v, eps) for v in s)
+end
+
+function zchop!(s::Set, eps::Real=ZEPS)
+    for v in s
+        nv = v isa Real ? _zchop!(v, eps) : v isa Complex ? complex(_zchop!(real(v), eps), _zchop!(imag(v), eps)) : zchop(v, eps)
+        if !isequal(nv, v)
+            new = empty(s)
+            for w in s
+                push!(new, applyf!(_zchop!, w, eps))
+            end
+            empty!(s)
+            union!(s, new)
+            return s
+        end
+    end
+    return s
+end
+
+function applyf!(func, s::Set, args...; kwargs...)
+    new = empty(s)
+    for v in s
+        push!(new, applyf!(func, v, args...; kwargs...))
+    end
+    empty!(s)
+    union!(s, new)
+    return s
 end
 
 applyf!(func, x::Union{Real, Complex}, args...; kwargs...) = func(x, args...; kwargs...)
