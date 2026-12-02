@@ -30,10 +30,6 @@ jobs:
         arch:
           - default
         include:
-          # Oldest supported version
-          - version: '1.0'
-            os: ubuntu-latest
-            arch: x64
           # 32 bit
           - version: '1'
             os: ubuntu-latest

@@ -256,3 +256,46 @@ end
     @test nchop(123.456; digits=1, sigdigits=2) == 120.0
     @test nchop(1.25, RoundUp; digits=1) == 1.3
 end
+
+# `zchop` and `nchop` build results directly for some containers.
+# Check that this agrees with copying and then mutating.
+@testset "non-mutating agrees with copy then mutate" begin
+    inputs = Any[
+        [1e-16, 1.0], Any[1e-16, 1.0], [1e-16 1; 2 3], [[1e-16, 1.0], [2e-16]], Any[1e-16, "a", [2e-16], (3e-16,)],
+        (1e-16, [2e-16, 1.0], (a=1e-16, b=[3e-16])), (a=1e-16, b=(2e-16, "c")), [true, false], Int[1, 2, 3],
+        [1e-16 + 1e-16im, 1.0 + 0im], BigFloat[1e-16, 1], Union{Missing, Float64}[1e-16, missing],
+    ]
+    for x in inputs
+        x0 = deepcopy(x)
+        r = zchop(x)
+        @test isequal(r, zchop!(deepcopy(x)))
+        @test typeof(r) == typeof(zchop!(deepcopy(x)))
+        @test isequal(x, x0)
+        r = zchop(x, 2)
+        @test isequal(r, zchop!(deepcopy(x), 2))
+        if !any(y -> y isa AbstractString, x)
+            r = nchop(x; digits=3)
+            @test isequal(r, nchop!(deepcopy(x); digits=3))
+            @test typeof(r) == typeof(nchop!(deepcopy(x); digits=3))
+            @test isequal(x, x0)
+        end
+    end
+end
+
+using SparseArrays
+
+@testset "sparse" begin
+    A = sparse([1.0 1e-16; 0.0 1.0])
+    B = zchop(A)
+    @test B isa SparseMatrixCSC{Float64}
+    @test B == [1.0 0.0; 0.0 1.0]
+    @test nnz(B) == 3 # zeroed entries remain stored
+    @test A[1, 2] == 1e-16
+    @test zchop!(A) === A
+    @test A == [1.0 0.0; 0.0 1.0]
+    @test nchop(sparse([1.0 + 1e-15, 0.0, 2.0])) == sparsevec([1.0, 0.0, 2.0])
+    v = sparsevec([1e-16, 0.0, 1.0])
+    @test zchop(v) isa SparseVector
+    @test zchop(v) == [0.0, 0.0, 1.0]
+    @test zchop([sparse([1e-16 1.0])])[1] == [0.0 1.0]
+end
