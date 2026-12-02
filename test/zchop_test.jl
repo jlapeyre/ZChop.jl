@@ -1,3 +1,43 @@
+@testset "Set support for zchop and nchop" begin
+    @test zchop(Set([1.0, 0.0, 1e-16])) == Set([1.0, 0.0])
+    s = Set([1e-16, 2.0])
+    r = zchop!(s)
+    @test r === s
+    @test s == Set([0.0, 2.0])
+
+    @test zchop(Set([1e-16 + 1e-16im, 1 + 0im])) == Set([0 + 0im, 1 + 0im])
+    @test zchop(Set([1e-16, "a"])) == Set([0.0, "a"])
+
+    @test nchop(Set([1.2344, 1.2346, 2.0]); digits=3) == Set([1.234, 1.235, 2.0])
+    @test nchop(Set([12345.6, "a"]); sigdigits=3) == Set([12300.0, "a"])
+end
+
+@testset "NaN preserved" begin
+    @test isnan(zchop(NaN))
+    @test isnan(real(zchop(complex(NaN, 1.0))))
+    @test isnan(imag(zchop(complex(1.0, NaN))))
+end
+
+@testset "NamedTuple preserved" begin
+    nt = (a=1e-15, b=2.0)
+    r = zchop(nt)
+    @test r == (a=0.0, b=2.0)
+    @test isa(r, NamedTuple)
+end
+
+@testset "AbstractDict (IdDict) non-mutating" begin
+    d = IdDict(0=>1e-15, 1=>1e-8)
+    r = zchop(d)
+    @test isa(r, IdDict)
+    @test r[0] == 0.0 && r[1] == 1e-8
+end
+
+@testset "AbstractDict (IdDict) mutating" begin
+    d = IdDict(0=>1e-15, 1=>1e-8)
+    zchop!(d)
+    @test d[0] == 0.0 && d[1] == 1e-8
+end
+
 @testset "basic" begin
     @test zchop(1.0) == 1.0
     @test zchop(1e-15) == 0.0
@@ -160,4 +200,59 @@ end
 @testset "Dict" begin
     d = Dict(0 => 1e-15, 1 => 1e-8)
     @test zchop(d) == Dict(0 => 0.0, 1 => 1e-8)
+end
+
+@testset "Dict mutating" begin
+    d = Dict(0 => 1e-15, 1 => 1e-8)
+    r = zchop!(d)
+    @test r === d
+    @test d == Dict(0 => 0.0, 1 => 1e-8)
+    # keys are not chopped
+    @test zchop(Dict(1e-16 => 1e-16)) == Dict(1e-16 => 0.0)
+    # nested
+    d = Dict(:a => [1e-16, 1.0], :b => (2e-16, 2.0))
+    v = d[:a]
+    zchop!(d)
+    @test v == [0.0, 1.0]
+    @test d[:b] == (0.0, 2.0)
+    d = Dict(:a => [1e-16, 1.0])
+    @test zchop(d) == Dict(:a => [0.0, 1.0])
+    @test d[:a] == [1e-16, 1.0]
+end
+
+@testset "Set does not alias or mutate input" begin
+    s = Set([1.0, 2.0])
+    r = zchop(s)
+    @test r == s
+    @test r !== s
+    v = [1e-16, 1.0]
+    s = Set([v])
+    r = zchop(s)
+    @test v == [1e-16, 1.0]
+    @test collect(r)[1] == [0.0, 1.0]
+    @test collect(r)[1] in r
+    zchop!(s)
+    @test v == [0.0, 1.0]
+    @test v in s
+end
+
+@testset "ranges" begin
+    r = 1e-16:1.0:3
+    @test zchop(r) == [0.0, 1.0, 2.0, 3.0]
+    @test r[1] == 1e-16
+    @test zchop!(r) == [0.0, 1.0, 2.0, 3.0]
+    @test zchop(1:3, 2) == [0, 0, 3]
+    @test nchop(1.0+1e-16:1.0:3) == [1.0, 2.0, 3.0]
+end
+
+@testset "tuple inference" begin
+    @test @inferred(zchop((1e-16, 2))) === (0.0, 2)
+    @test @inferred(zchop((1e-16, 2.0f0, 1e-16 + 1im))) === (0.0, 2.0f0, 0.0 + 1.0im)
+    @test @inferred(nchop((1.0 + 1e-16, 2.0))) === (1.0, 2.0)
+end
+
+@testset "nchop sigdigits overrides digits" begin
+    @test nchop(123.456; sigdigits=2) == 120.0
+    @test nchop(123.456; digits=1, sigdigits=2) == 120.0
+    @test nchop(1.25, RoundUp; digits=1) == 1.3
 end

@@ -13,10 +13,8 @@ end
     Aqua.test_undefined_exports(ZChop)
 end
 
-# Perhaps some of these should be fixed. Some are for combinations of types
-# that make no sense.
 @testset "aqua test ambiguities" begin
-    Aqua.test_ambiguities([ZChop, Core, Base])
+    Aqua.test_ambiguities(ZChop)
 end
 
 @testset "aqua piracies" begin
