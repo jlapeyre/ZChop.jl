@@ -14,7 +14,7 @@
 pkg> add ZChop
 ```
 
-Requires Julia 1.10 or later. Version 0.3.11 is the last version supporting earlier versions of Julia.
+Requires Julia 1.10 or later. Version 0.3.12 is the last version supporting earlier versions of Julia.
 
 ## Exports
 
