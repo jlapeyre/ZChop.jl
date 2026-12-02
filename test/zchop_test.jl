@@ -191,6 +191,8 @@ end
     zchop!(d; rtol=1e-10)
     @test d[:b] == 0.0
     @test zchop(Float64[]; rtol=1e-3) == Float64[]
+    # missing is ignored when computing the scale
+    @test isequal(zchop([1e6, 1e-5, missing]; rtol=1e-10), [1e6, 0.0, missing])
 end
 
 @testset "nchop numbers" begin
@@ -224,6 +226,10 @@ end
     d = Dict(:a => [1.0 + 1e-15])
     nchop!(d)
     @test d[:a] == [1.0]
+    # AbstractDict that is not a Dict
+    d = IdDict(:a => 1.0 + 1e-15, :b => [2.0 + 1e-15])
+    @test nchop!(d) === d
+    @test d[:a] == 1.0 && d[:b] == [2.0]
 end
 
 @testset "nchop nested mutation" begin
