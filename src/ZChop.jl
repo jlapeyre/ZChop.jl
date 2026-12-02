@@ -1,196 +1,264 @@
 """
-The `ZChop` module provides the functions `zchop`, `zchop!`, `nchop`, and `nchop!`.
+    ZChop
+
+Replace small numbers with zero (`zchop`, `zchop!`), or round numbers (`nchop`, `nchop!`).
+
+The functions act on numbers, and recursively on arrays, tuples, `NamedTuple`s, and the values of dictionaries.
 """
 module ZChop
 
 export zchop, zchop!
 export nchop, nchop!
 
-"""
-    ZEPS::Float64
+@static if VERSION >= v"1.11"
+    eval(Expr(:public, :default_eps, :default_digits))
+end
 
-The default lower threshold for a number to be replaced by zero by `zchop`.
-Not exported; refer to it as `ZChop.ZEPS`.
-"""
-const ZEPS = 1e-14
+# Threshold argument. `nothing` means use `default_eps` for each number.
+const Eps = Union{Real, Nothing}
 
-"""
-    NDIGITS::Int
-
-The default number of digits passed to `round` by `nchop`.
-Not exported; refer to it as `ZChop.NDIGITS`.
-"""
-const NDIGITS = 14
-
-# Values that are never descended into.
-const PassAtom = Union{AbstractString, AbstractChar, Symbol, Number}
-
-#### _copy
-
-# Copy made by the non-mutating functions before calling the mutating ones.
-_copy(x) = deepcopy(x)
-_copy(x::PassAtom) = x
-_copy(x::Array{<:Number}) = copy(x)
-_copy(x::AbstractRange) = x # Immutable. `applyf!` returns a new array.
-
-#### applyf!
+#### Defaults
 
 """
-    applyf!(func, x, args...; kwargs...)
+    ZChop.default_eps(x)
 
-Apply `func(y, args...; kwargs...)` to each number `y` in `x`, recursing into containers.
+Return the default threshold used by `zchop` for the number `x`.
 
-Mutable containers (arrays, dicts, sets) are modified in place and returned.
-For immutable values a transformed value is returned, so callers must use the return value.
-
-`zchop!` and `nchop!` are implemented by `applyf!`. To support a new container type
-for `zchop`, `zchop!`, `nchop`, and `nchop!`, add a method for `ZChop.applyf!`.
+This is `100 * eps(T)` for floating point type `T`. For example, `2.22e-14` for `Float64`
+and `1.19f-5` for `Float32`. For `BigFloat`, the precision of `x` is used.
+For other `Real` types, for example integers and rationals, the value for `Float64` is used.
+For complex numbers, the real and imaginary parts are handled separately.
 """
-function applyf! end
+default_eps(x::AbstractFloat) = 100 * eps(typeof(x))
+default_eps(x::BigFloat) = 100 * eps(BigFloat(1; precision=precision(x)))
+default_eps(x::Real) = default_eps(1.0)
 
-applyf!(func::F, x::Union{Real, Complex}, args...; kwargs...) where {F} = func(x, args...; kwargs...)
-applyf!(func::F, x::Irrational, args...; kwargs...) where {F} = applyf!(func, float(x), args...; kwargs...)
-applyf!(func::F, x::PassAtom, args...; kwargs...) where {F} = x
+"""
+    ZChop.default_digits(x)
 
-function applyf!(func::F, a::AbstractArray, args...; kwargs...) where {F}
-    @inbounds for i in eachindex(a)
-        a[i] = applyf!(func, a[i], args...; kwargs...)
+Return the default number of digits used by `nchop` for the number `x`.
+
+This is `-log10(ZChop.default_eps(x))`, rounded to the nearest integer.
+For example, `14` for `Float64` and `5` for `Float32`.
+"""
+default_digits(x::Real) = round(Int, -log10(default_eps(x)))
+
+#### rtol
+
+# Largest finite absolute value of the numbers in `x`. Used as the scale for `rtol`.
+_maxabs(x::Number) = (a = float(abs(x)); isfinite(a) ? a : zero(a))
+_maxabs(x::Union{AbstractArray, Tuple, NamedTuple}) = mapreduce(_maxabs, max, x; init=0.0)
+_maxabs(d::AbstractDict) = mapreduce(_maxabs, max, values(d); init=0.0)
+_maxabs(x) = 0.0 # Includes `missing`. Unsupported types are reported by `zchop`.
+
+# Threshold when `rtol` is nonzero.
+_rthreshold(x, eps::Eps, rtol::Real) = max(eps === nothing ? 0 : eps, rtol * _maxabs(x))
+
+#### zchop
+
+"""
+    zchop(x, eps=nothing; rtol=0)
+
+Replace numbers `y` with `abs(y) <= eps` by zero.
+
+If `eps` is `nothing`, then the threshold for each number `y` is `ZChop.default_eps(y)`.
+This is `100 * eps(T)` for floating point type `T`.
+
+`x` may be a number, or an array, tuple, `NamedTuple`, or dictionary whose elements (values for a dictionary)
+are numbers or are themselves such containers. The result is a new object; `x` is not modified.
+Use `zchop!` to modify arrays and dictionaries in place.
+
+For complex numbers, the real and imaginary parts are processed separately.
+`NaN` and `missing` are returned unchanged. `Irrational` numbers, such as `pi`, are converted to floating point.
+Other values, such as strings, throw a `MethodError`.
+
+Sparse arrays from `SparseArrays` are supported. Entries that become zero are no longer stored.
+
+# Relative tolerance
+
+If `rtol` is nonzero, the threshold is `max(eps, rtol * m)`, where `m` is the largest finite absolute value of
+all numbers in `x`. In this case `eps=nothing` means `eps=0`.
+
+# Examples
+
+```jldoctest
+julia> zchop(1e-15)
+0.0
+
+julia> zchop([1.0, 1e-15, 1e-15im])
+3-element Vector{ComplexF64}:
+ 1.0 + 0.0im
+ 0.0 + 0.0im
+ 0.0 + 0.0im
+
+julia> zchop([1e6, 1e-5]; rtol=1e-10)
+2-element Vector{Float64}:
+ 1.0e6
+ 0.0
+```
+
+See also `zchop!`, `nchop`, `ZChop.default_eps`.
+
+# Extended help
+
+To support another number type, define `ZChop.zchop(x::MyType, eps=nothing)`.
+"""
+function zchop end
+
+zchop(x::Real, eps::Eps=nothing) = isnan(x) ? x : (abs(x) > _eps(x, eps) ? x : zero(x))
+zchop(x::Irrational, eps::Eps=nothing) = zchop(float(x), eps)
+zchop(x::Complex, eps::Eps=nothing) = complex(zchop(real(x), eps), zchop(imag(x), eps))
+zchop(::Missing, eps::Eps=nothing) = missing
+
+_eps(x, ::Nothing) = default_eps(x)
+_eps(x, eps::Real) = eps
+
+const Container = Union{AbstractArray, Tuple, NamedTuple, AbstractDict}
+
+# Containers call `_zchop` and `_zchop!` with the threshold. Branching on `rtol` here, rather than
+# computing a threshold of type `Union{Nothing, Float64}`, keeps the calls type stable.
+zchop(x::Container, eps::Eps=nothing; rtol::Real=0) =
+    iszero(rtol) ? _zchop(x, eps) : _zchop(x, _rthreshold(x, eps, rtol))
+
+_zchop(x::Union{AbstractArray, Tuple, NamedTuple}, th) = map(y -> zchop(y, th), x)
+
+function _zchop(d::AbstractDict, th)
+    result = copy(d)
+    for (k, v) in d
+        result[k] = zchop(v, th)
     end
-    return a
+    return result
 end
 
-# Ranges can't be mutated. Return a new array instead.
-applyf!(func::F, r::AbstractRange, args...; kwargs...) where {F} = map(y -> applyf!(func, y, args...; kwargs...), r)
+#### zchop!
 
-function applyf!(func::F, dict::AbstractDict, args...; kwargs...) where {F}
-    # Collect keys first, so that we never iterate over a dict while writing to it.
-    for k in collect(keys(dict))
-        dict[k] = applyf!(func, dict[k], args...; kwargs...)
+"""
+    zchop!(x, eps=nothing; rtol=0)
+
+Like `zchop`, but modify the array or dictionary `x` in place, and return `x`.
+
+Arrays and dictionaries nested in `x` are also modified in place.
+Tuples in `x` are replaced by new tuples.
+"""
+function zchop! end
+
+zchop!(x::Union{AbstractArray, AbstractDict}, eps::Eps=nothing; rtol::Real=0) =
+    iszero(rtol) ? _zchop!(x, eps) : _zchop!(x, _rthreshold(x, eps, rtol))
+
+function _zchop!(x::AbstractArray, th)
+    @inbounds for i in eachindex(x)
+        x[i] = _zchop!(x[i], th)
     end
-    return dict
+    return x
 end
 
-function applyf!(func::F, dict::Dict, args...; kwargs...) where {F}
-    map!(v -> applyf!(func, v, args...; kwargs...), values(dict))
-    return dict
-end
-
-# Elements may change, and so must be rehashed.
-function applyf!(func::F, s::AbstractSet, args...; kwargs...) where {F}
-    new = empty(s)
-    for v in s
-        push!(new, applyf!(func, v, args...; kwargs...))
+function _zchop!(d::AbstractDict, th)
+    for k in collect(keys(d))
+        d[k] = _zchop!(d[k], th)
     end
-    empty!(s)
-    union!(s, new)
-    return s
+    return d
 end
 
-applyf!(func::F, x::Tuple, args...; kwargs...) where {F} = map(y -> applyf!(func, y, args...; kwargs...), x)
-
-# Required, because the fallback below would return a `Tuple`.
-function applyf!(func::F, nt::NamedTuple, args...; kwargs...) where {F}
-    names = keys(nt)
-    vals = map(v -> applyf!(func, v, args...; kwargs...), values(nt))
-    return NamedTuple{names}(vals)
+function _zchop!(d::Dict, th)
+    map!(v -> _zchop!(v, th), values(d))
+    return d
 end
 
-applyf!(func::F, x::Expr, args...; kwargs...) where {F} = Expr(x.head, applyf!(func, x.args, args...; kwargs...)...)
-applyf!(func::F, x::Base.Generator, args...; kwargs...) where {F} = (applyf!(func, y, args...; kwargs...) for y in x)
+# Elements that are not mutable containers are replaced by new values.
+_zchop!(x, th) = zchop(x, th)
 
-# Fallback. Note that this returns a new collection, typically an `Array`, for an iterable `x`.
-applyf!(func::F, x, args...; kwargs...) where {F} = Base.isiterable(typeof(x)) ? map(y -> applyf!(func, y, args...; kwargs...) , x) : x
+#### nchop
 
-#### _applyf
+"""
+    nchop(x, args...; digits=nothing, sigdigits=nothing, kwargs...)
 
-# Non-mutating version of `applyf!`. `f` is a function of one argument; the caller binds any
-# further arguments in a closure.
-# `f::F ... where {F}` (here and in `applyf!`) forces specialization on `f`. Julia does not specialize on a
-# function argument that is only passed to another function. Without it, nested containers are much slower.
-# The fallback copies `x` and calls `applyf!`.
-# Methods for common containers build the result directly, which is faster than copying and then mutating.
-_applyf(f::F, x) where {F} = applyf!(f, _copy(x))
+Round numbers in `x` using `round`.
 
-function _applyf(f::F, a::Array) where {F}
-    b = similar(a)
-    @inbounds for i in eachindex(a, b)
-        b[i] = _applyf(f, a[i])
+`x` may be a number or a container, as for `zchop`. `x` is not modified.
+Use `nchop!` to modify arrays and dictionaries in place.
+
+`args` and `kwargs` are passed to `round`, for example `nchop(x, RoundUp; digits=3)`.
+If `sigdigits` is given, it is used instead of `digits`. If neither is given, then
+`digits=ZChop.default_digits(y)` for each number `y`. This is `14` for `Float64` and `5` for `Float32`.
+
+Integers are returned unchanged. For complex numbers, the real and imaginary parts are rounded separately.
+`missing` is returned unchanged. `Irrational` numbers, such as `pi`, are converted to floating point.
+Other values, such as strings, throw a `MethodError`.
+
+Passing a type as the first argument to `round`, for example `round(Int, x)`, is not supported.
+
+# Examples
+
+```jldoctest
+julia> nchop(1.0 + 1e-15)
+1.0
+
+julia> nchop([pi, 2.0]; digits=3)
+2-element Vector{Float64}:
+ 3.142
+ 2.0
+```
+
+See also `nchop!`, `zchop`, `ZChop.default_digits`.
+
+# Extended help
+
+To support another number type, define `ZChop.nchop(x::MyType, args...; kwargs...)`.
+"""
+function nchop end
+
+function nchop(x::Real, args...; digits=nothing, sigdigits=nothing, kwargs...)
+    sigdigits === nothing || return round(x, args...; sigdigits=sigdigits, kwargs...)
+    d = digits === nothing ? default_digits(x) : digits
+    return round(x, args...; digits=d, kwargs...)
+end
+nchop(x::Integer, args...; kwargs...) = x
+nchop(x::Irrational, args...; kwargs...) = nchop(float(x), args...; kwargs...)
+nchop(x::Complex, args...; kwargs...) = complex(nchop(real(x), args...; kwargs...), nchop(imag(x), args...; kwargs...))
+nchop(::Missing, args...; kwargs...) = missing
+
+nchop(x::Union{AbstractArray, Tuple, NamedTuple}, args...; kwargs...) = map(y -> nchop(y, args...; kwargs...), x)
+
+function nchop(d::AbstractDict, args...; kwargs...)
+    result = copy(d)
+    for (k, v) in d
+        result[k] = nchop(v, args...; kwargs...)
     end
-    return b
+    return result
 end
 
-# A separate method, so that the common case of nested numeric arrays is not a
-# recursive call to the same method, which Julia compiles less efficiently.
-_applyf(f::F, a::Array{<:Number}) where {F} = applyf!(f, copy(a))
-
-_applyf(f::F, x::Tuple) where {F} = map(y -> _applyf(f, y), x)
-_applyf(f::F, nt::NamedTuple) where {F} = NamedTuple{keys(nt)}(map(v -> _applyf(f, v), values(nt)))
-
-#### zchop, zchop!
-
-_zchop(x::Real, eps::Real=ZEPS) = isnan(x) ? x : (abs(x) > eps ? x : zero(x))
-_zchop(x::Complex, eps::Real=ZEPS) = complex(_zchop(real(x), eps), _zchop(imag(x), eps))
+#### nchop!
 
 """
-    zchop(x, eps::Real=ZChop.ZEPS)
+    nchop!(x, args...; digits=nothing, sigdigits=nothing, kwargs...)
 
-Replace numbers with `abs(x) <= eps` by zero. Return a new object; `x` is not modified.
+Like `nchop`, but modify the array or dictionary `x` in place, and return `x`.
 
-Acts recursively on arrays (including ranges and sparse arrays), tuples, `NamedTuple`s, dicts (values only, not keys),
-sets, generators, and `Expr`. For `Complex` numbers, the real and imaginary parts are processed independently.
-`NaN` is left unchanged. `Irrational` numbers, such as `pi`, are converted to floating point.
-Non-numeric atoms (strings, symbols, chars, types) are left unchanged.
-
-See also `zchop!`, `nchop`, `nchop!`.
+Arrays and dictionaries nested in `x` are also modified in place.
+Tuples in `x` are replaced by new tuples.
 """
-zchop(x::Any, eps::Real=ZEPS) = _applyf(y -> _zchop(y, eps), x)
+function nchop! end
 
-"""
-    zchop!(x, eps::Real=ZChop.ZEPS)
-
-In-place version of `zchop`.
-
-Mutable containers (arrays, dicts, sets) are modified in place, including those nested in other containers.
-For immutable values (numbers, tuples, ranges, generators, etc.) a new value is returned,
-so use the return value: `x = zchop!(x)`.
-"""
-zchop!(x, eps::Real=ZEPS) = applyf!(_zchop, x, eps)
-
-#### nchop, nchop!
-
-"""
-    nchop!(x, args...; digits=ZChop.NDIGITS, sigdigits=nothing, kwargs...)
-
-Mutating version of `nchop`.
-
-Mutable containers are modified in place. For immutable values a new value is returned,
-so use the return value: `x = nchop!(x)`.
-
-See also `zchop` and `zchop!`.
-"""
-function nchop!(x, args...; digits=NDIGITS, sigdigits=nothing, kwargs...)
-    sigdigits === nothing || (digits = nothing)
-    return applyf!(round, x, args...; digits=digits, sigdigits=sigdigits, kwargs...)
+function nchop!(x::AbstractArray, args...; kwargs...)
+    @inbounds for i in eachindex(x)
+        x[i] = _nchop!(x[i], args...; kwargs...)
+    end
+    return x
 end
 
-"""
-    nchop(x, args...; digits=ZChop.NDIGITS, sigdigits=nothing, kwargs...)
-
-Round `x` if it is a number, or elements in `x` if it is a, possibly nested, container.
-`x` is not modified. Containers are handled as in `zchop`.
-
-`args` and `kwargs` are passed to `round`. For example, `nchop(x, RoundUp; digits=3)`.
-If `sigdigits` is given, then `digits` is ignored.
-
-Passing a type, for example `Int`, as the first argument to `round` is not supported.
-Note that integers are returned as floating point numbers.
-
-See also `zchop`, `zchop!`, and `nchop!`.
-"""
-function nchop(x, args...; digits=NDIGITS, sigdigits=nothing, kwargs...)
-    # Don't reassign `digits`. A captured variable that is reassigned is boxed, which is slow.
-    _digits = sigdigits === nothing ? digits : nothing
-    return _applyf(y -> round(y, args...; digits=_digits, sigdigits=sigdigits, kwargs...), x)
+function nchop!(d::AbstractDict, args...; kwargs...)
+    for k in collect(keys(d))
+        d[k] = _nchop!(d[k], args...; kwargs...)
+    end
+    return d
 end
+
+function nchop!(d::Dict, args...; kwargs...)
+    map!(v -> _nchop!(v, args...; kwargs...), values(d))
+    return d
+end
+
+_nchop!(x::Union{AbstractArray, AbstractDict}, args...; kwargs...) = nchop!(x, args...; kwargs...)
+_nchop!(x, args...; kwargs...) = nchop(x, args...; kwargs...)
 
 end # module ZChop

@@ -1,19 +1,33 @@
 module ZChopSparseArraysExt
 
-using ZChop: ZChop
-using SparseArrays: SparseArrays, SparseMatrixCSC, SparseVector, nonzeros
+using ZChop: ZChop, zchop, nchop
+using SparseArrays: SparseArrays, SparseMatrixCSC, SparseVector, nonzeros, dropzeros!
 
-# Process only the stored entries. Structural zeros are left alone, which gives the same
-# result as visiting every entry, because `zchop` and `nchop` map zero to zero.
-# Stored entries that become zero remain stored. Use `SparseArrays.dropzeros!` to remove them.
-function ZChop.applyf!(func::F, A::Union{SparseMatrixCSC, SparseVector}, args...; kwargs...) where {F}
+const SparseVecOrMat = Union{SparseMatrixCSC, SparseVector}
+
+# Process only the stored entries. Structural zeros are left alone, because
+# `zchop` and `nchop` map zero to zero. Stored entries that become zero are dropped.
+
+ZChop._maxabs(A::SparseVecOrMat) = ZChop._maxabs(nonzeros(A))
+
+function ZChop._zchop!(A::SparseVecOrMat, th)
     nz = nonzeros(A)
     @inbounds for i in eachindex(nz)
-        nz[i] = ZChop.applyf!(func, nz[i], args...; kwargs...)
+        nz[i] = zchop(nz[i], th)
     end
-    return A
+    return dropzeros!(A)
 end
 
-ZChop._copy(A::Union{SparseMatrixCSC{<:Number}, SparseVector{<:Number}}) = copy(A)
+ZChop._zchop(A::SparseVecOrMat, th) = ZChop._zchop!(copy(A), th)
+
+function ZChop.nchop!(A::SparseVecOrMat, args...; kwargs...)
+    nz = nonzeros(A)
+    @inbounds for i in eachindex(nz)
+        nz[i] = nchop(nz[i], args...; kwargs...)
+    end
+    return dropzeros!(A)
+end
+
+ZChop.nchop(A::SparseVecOrMat, args...; kwargs...) = ZChop.nchop!(copy(A), args...; kwargs...)
 
 end # module ZChopSparseArraysExt
