@@ -14,7 +14,7 @@
 pkg> add ZChop
 ```
 
-Requires Julia 1.x.
+Requires Julia 1.10 or later. Version 0.3.12 is the last version supporting earlier versions of Julia.
 
 ## Exports
 
@@ -35,7 +35,7 @@ Defaults:
 - NaN is preserved (remains NaN).
 - Complex numbers: real and imag parts processed independently.
 - Works recursively on:
-  - AbstractArray (including ranges), Tuple, NamedTuple
+  - AbstractArray (including ranges and sparse arrays), Tuple, NamedTuple
   - AbstractDict (values only, not keys)
   - AbstractSet
   - Base.Generator
@@ -154,7 +154,15 @@ julia> zchop(a)
 2×2 SparseMatrixCSC{Float64, Int64} with 4 stored entries:
  1.0  0.0
  0.0  1.0
+
+julia> dropzeros!(zchop(a))
+2×2 SparseMatrixCSC{Float64, Int64} with 2 stored entries:
+ 1.0   ⋅
+  ⋅   1.0
 ```
+
+For `SparseMatrixCSC` and `SparseVector`, only the stored entries are processed.
+Entries that become zero remain stored. Use `dropzeros!` to remove them.
 
 ```julia
 julia> a = Any[ [1e-15, "dog", (BigFloat(10.0))^-15, complex(1e-15,1), 1 // 10^15],

@@ -48,11 +48,11 @@ for `zchop`, `zchop!`, `nchop`, and `nchop!`, add a method for `ZChop.applyf!`.
 """
 function applyf! end
 
-applyf!(func, x::Union{Real, Complex}, args...; kwargs...) = func(x, args...; kwargs...)
-applyf!(func, x::Irrational, args...; kwargs...) = applyf!(func, float(x), args...; kwargs...)
-applyf!(func, x::PassAtom, args...; kwargs...) = x
+applyf!(func::F, x::Union{Real, Complex}, args...; kwargs...) where {F} = func(x, args...; kwargs...)
+applyf!(func::F, x::Irrational, args...; kwargs...) where {F} = applyf!(func, float(x), args...; kwargs...)
+applyf!(func::F, x::PassAtom, args...; kwargs...) where {F} = x
 
-function applyf!(func, a::AbstractArray, args...; kwargs...)
+function applyf!(func::F, a::AbstractArray, args...; kwargs...) where {F}
     @inbounds for i in eachindex(a)
         a[i] = applyf!(func, a[i], args...; kwargs...)
     end
@@ -60,9 +60,9 @@ function applyf!(func, a::AbstractArray, args...; kwargs...)
 end
 
 # Ranges can't be mutated. Return a new array instead.
-applyf!(func, r::AbstractRange, args...; kwargs...) = map(y -> applyf!(func, y, args...; kwargs...), r)
+applyf!(func::F, r::AbstractRange, args...; kwargs...) where {F} = map(y -> applyf!(func, y, args...; kwargs...), r)
 
-function applyf!(func, dict::AbstractDict, args...; kwargs...)
+function applyf!(func::F, dict::AbstractDict, args...; kwargs...) where {F}
     # Collect keys first, so that we never iterate over a dict while writing to it.
     for k in collect(keys(dict))
         dict[k] = applyf!(func, dict[k], args...; kwargs...)
@@ -70,16 +70,13 @@ function applyf!(func, dict::AbstractDict, args...; kwargs...)
     return dict
 end
 
-# `map!` on `values(::Dict)` is efficient, but is available only since Julia v1.2.
-@static if VERSION >= v"1.2"
-    function applyf!(func, dict::Dict, args...; kwargs...)
-        map!(v -> applyf!(func, v, args...; kwargs...), values(dict))
-        return dict
-    end
+function applyf!(func::F, dict::Dict, args...; kwargs...) where {F}
+    map!(v -> applyf!(func, v, args...; kwargs...), values(dict))
+    return dict
 end
 
 # Elements may change, and so must be rehashed.
-function applyf!(func, s::AbstractSet, args...; kwargs...)
+function applyf!(func::F, s::AbstractSet, args...; kwargs...) where {F}
     new = empty(s)
     for v in s
         push!(new, applyf!(func, v, args...; kwargs...))
@@ -89,20 +86,45 @@ function applyf!(func, s::AbstractSet, args...; kwargs...)
     return s
 end
 
-applyf!(func, x::Tuple, args...; kwargs...) = map(y -> applyf!(func, y, args...; kwargs...), x)
+applyf!(func::F, x::Tuple, args...; kwargs...) where {F} = map(y -> applyf!(func, y, args...; kwargs...), x)
 
 # Required, because the fallback below would return a `Tuple`.
-function applyf!(func, nt::NamedTuple, args...; kwargs...)
+function applyf!(func::F, nt::NamedTuple, args...; kwargs...) where {F}
     names = keys(nt)
     vals = map(v -> applyf!(func, v, args...; kwargs...), values(nt))
     return NamedTuple{names}(vals)
 end
 
-applyf!(func, x::Expr, args...; kwargs...) = Expr(x.head, applyf!(func, x.args, args...; kwargs...)...)
-applyf!(func, x::Base.Generator, args...; kwargs...) = (applyf!(func, y, args...; kwargs...) for y in x)
+applyf!(func::F, x::Expr, args...; kwargs...) where {F} = Expr(x.head, applyf!(func, x.args, args...; kwargs...)...)
+applyf!(func::F, x::Base.Generator, args...; kwargs...) where {F} = (applyf!(func, y, args...; kwargs...) for y in x)
 
 # Fallback. Note that this returns a new collection, typically an `Array`, for an iterable `x`.
-applyf!(func, x, args...; kwargs...) = Base.isiterable(typeof(x)) ? map(y -> applyf!(func, y, args...; kwargs...) , x) : x
+applyf!(func::F, x, args...; kwargs...) where {F} = Base.isiterable(typeof(x)) ? map(y -> applyf!(func, y, args...; kwargs...) , x) : x
+
+#### _applyf
+
+# Non-mutating version of `applyf!`. `f` is a function of one argument; the caller binds any
+# further arguments in a closure.
+# `f::F ... where {F}` (here and in `applyf!`) forces specialization on `f`. Julia does not specialize on a
+# function argument that is only passed to another function. Without it, nested containers are much slower.
+# The fallback copies `x` and calls `applyf!`.
+# Methods for common containers build the result directly, which is faster than copying and then mutating.
+_applyf(f::F, x) where {F} = applyf!(f, _copy(x))
+
+function _applyf(f::F, a::Array) where {F}
+    b = similar(a)
+    @inbounds for i in eachindex(a, b)
+        b[i] = _applyf(f, a[i])
+    end
+    return b
+end
+
+# A separate method, so that the common case of nested numeric arrays is not a
+# recursive call to the same method, which Julia compiles less efficiently.
+_applyf(f::F, a::Array{<:Number}) where {F} = applyf!(f, copy(a))
+
+_applyf(f::F, x::Tuple) where {F} = map(y -> _applyf(f, y), x)
+_applyf(f::F, nt::NamedTuple) where {F} = NamedTuple{keys(nt)}(map(v -> _applyf(f, v), values(nt)))
 
 #### zchop, zchop!
 
@@ -114,14 +136,14 @@ _zchop(x::Complex, eps::Real=ZEPS) = complex(_zchop(real(x), eps), _zchop(imag(x
 
 Replace numbers with `abs(x) <= eps` by zero. Return a new object; `x` is not modified.
 
-Acts recursively on arrays (including ranges), tuples, `NamedTuple`s, dicts (values only, not keys),
+Acts recursively on arrays (including ranges and sparse arrays), tuples, `NamedTuple`s, dicts (values only, not keys),
 sets, generators, and `Expr`. For `Complex` numbers, the real and imaginary parts are processed independently.
 `NaN` is left unchanged. `Irrational` numbers, such as `pi`, are converted to floating point.
 Non-numeric atoms (strings, symbols, chars, types) are left unchanged.
 
 See also `zchop!`, `nchop`, `nchop!`.
 """
-zchop(x::Any, eps::Real=ZEPS) = zchop!(_copy(x), eps)
+zchop(x::Any, eps::Real=ZEPS) = _applyf(y -> _zchop(y, eps), x)
 
 """
     zchop!(x, eps::Real=ZChop.ZEPS)
@@ -165,6 +187,10 @@ Note that integers are returned as floating point numbers.
 
 See also `zchop`, `zchop!`, and `nchop!`.
 """
-nchop(x, args...; digits=NDIGITS, kwargs...) = nchop!(_copy(x), args...; digits=digits, kwargs...)
+function nchop(x, args...; digits=NDIGITS, sigdigits=nothing, kwargs...)
+    # Don't reassign `digits`. A captured variable that is reassigned is boxed, which is slow.
+    _digits = sigdigits === nothing ? digits : nothing
+    return _applyf(y -> round(y, args...; digits=_digits, sigdigits=sigdigits, kwargs...), x)
+end
 
 end # module ZChop
