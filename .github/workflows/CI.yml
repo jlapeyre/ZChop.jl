@@ -15,7 +15,9 @@ jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }} - ${{ matrix.arch }} - ${{ github.event_name }}
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.version == 'pre' }}
+    # macOS arm64 runners are sometimes never assigned, and the job is cancelled.
+    # Don't let that, or a failure on a prerelease of Julia, fail the run.
+    continue-on-error: ${{ matrix.version == 'pre' || matrix.os == 'macOS-latest' }}
     strategy:
       fail-fast: false
       matrix:
