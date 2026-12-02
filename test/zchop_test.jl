@@ -201,3 +201,58 @@ end
     d = Dict(0 => 1e-15, 1 => 1e-8)
     @test zchop(d) == Dict(0 => 0.0, 1 => 1e-8)
 end
+
+@testset "Dict mutating" begin
+    d = Dict(0 => 1e-15, 1 => 1e-8)
+    r = zchop!(d)
+    @test r === d
+    @test d == Dict(0 => 0.0, 1 => 1e-8)
+    # keys are not chopped
+    @test zchop(Dict(1e-16 => 1e-16)) == Dict(1e-16 => 0.0)
+    # nested
+    d = Dict(:a => [1e-16, 1.0], :b => (2e-16, 2.0))
+    v = d[:a]
+    zchop!(d)
+    @test v == [0.0, 1.0]
+    @test d[:b] == (0.0, 2.0)
+    d = Dict(:a => [1e-16, 1.0])
+    @test zchop(d) == Dict(:a => [0.0, 1.0])
+    @test d[:a] == [1e-16, 1.0]
+end
+
+@testset "Set does not alias or mutate input" begin
+    s = Set([1.0, 2.0])
+    r = zchop(s)
+    @test r == s
+    @test r !== s
+    v = [1e-16, 1.0]
+    s = Set([v])
+    r = zchop(s)
+    @test v == [1e-16, 1.0]
+    @test collect(r)[1] == [0.0, 1.0]
+    @test collect(r)[1] in r
+    zchop!(s)
+    @test v == [0.0, 1.0]
+    @test v in s
+end
+
+@testset "ranges" begin
+    r = 1e-16:1.0:3
+    @test zchop(r) == [0.0, 1.0, 2.0, 3.0]
+    @test r[1] == 1e-16
+    @test zchop!(r) == [0.0, 1.0, 2.0, 3.0]
+    @test zchop(1:3, 2) == [0, 0, 3]
+    @test nchop(1.0+1e-16:1.0:3) == [1.0, 2.0, 3.0]
+end
+
+@testset "tuple inference" begin
+    @test @inferred(zchop((1e-16, 2))) === (0.0, 2)
+    @test @inferred(zchop((1e-16, 2.0f0, 1e-16 + 1im))) === (0.0, 2.0f0, 0.0 + 1.0im)
+    @test @inferred(nchop((1.0 + 1e-16, 2.0))) === (1.0, 2.0)
+end
+
+@testset "nchop sigdigits overrides digits" begin
+    @test nchop(123.456; sigdigits=2) == 120.0
+    @test nchop(123.456; digits=1, sigdigits=2) == 120.0
+    @test nchop(1.25, RoundUp; digits=1) == 1.3
+end

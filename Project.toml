@@ -9,8 +9,8 @@ version = "0.3.11"
 
 [compat]
 julia = "1"
-Aqua = ">= 0.8"
-Test = ">= 0.0"
+Aqua = "0.8"
+Test = "<0.0.1, 1"
 
 [extras]
 Aqua = "4c88cf16-eb10-579e-8560-4a9242c79595"
