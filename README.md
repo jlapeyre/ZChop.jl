@@ -6,7 +6,12 @@
 [![Coverage](https://codecov.io/gh/jlapeyre/ZChop.jl/branch/main/graph/badge.svg)](https://codecov.io/gh/jlapeyre/ZChop.jl)
 [![Aqua QA](https://raw.githubusercontent.com/JuliaTesting/Aqua.jl/master/badge.svg)](https://github.com/JuliaTesting/Aqua.jl)
 
-&nbsp; &nbsp; &nbsp;
+`zchop` replaces numbers that are close to zero by zero. It is meant for cleaning up results that
+should be zero, but are not quite because of floating point error. `nchop` rounds numbers.
+
+Both act on numbers and, recursively, on arrays, tuples, `NamedTuple`s, and dictionary values.
+They are meant mainly for convenience at the REPL or in a notebook, but `zchop` is also efficient
+enough to use in functions.
 
 ## Installation
 
@@ -14,61 +19,30 @@
 pkg> add ZChop
 ```
 
-Requires Julia 1.10 or later. Version 0.3.12 is the last version supporting earlier versions of Julia.
+Requires Julia 1.10 or later.
 
-## Exports
+## Functions
 
-- `zchop(x, eps=ZEPS)`
-- `zchop!(x, eps=ZEPS)`
-- `nchop(x, args...; digits=NDIGITS, sigdigits=nothing, kwargs...)`
-- `nchop!(x, args...; digits=NDIGITS, sigdigits=nothing, kwargs...)`
+- `zchop(x, eps=nothing; rtol=0)`: replace numbers `y` with `abs(y) <= eps` by zero.
+- `zchop!(x, eps=nothing; rtol=0)`: the same, modifying the array or dictionary `x` in place.
+- `nchop(x, args...; digits=nothing, sigdigits=nothing, kwargs...)`: round numbers using `round`.
+- `nchop!(x, args...; digits=nothing, sigdigits=nothing, kwargs...)`: the same, modifying `x` in place.
 
-Defaults:
-- `ZEPS = 1e-14`
-- `NDIGITS = 14`
+### Default threshold
 
-`ZEPS` and `NDIGITS` are not exported. Refer to them as `ZChop.ZEPS` and `ZChop.NDIGITS`.
+If `eps` is not given, the threshold depends on the type of each number: it is `100 * eps(T)` for
+floating point type `T`. This is `2.2e-14` for `Float64` and `1.2e-5` for `Float32`.
+For integers and rationals, the value for `Float64` is used. See `ZChop.default_eps`.
 
-## What it does
+Similarly, the default number of digits used by `nchop` is `14` for `Float64` and `5` for `Float32`.
+See `ZChop.default_digits`.
 
-- zchop: replaces numbers with |x| ≤ eps by zero.
-- NaN is preserved (remains NaN).
-- Complex numbers: real and imag parts processed independently.
-- Works recursively on:
-  - AbstractArray (including ranges and sparse arrays), Tuple, NamedTuple
-  - AbstractDict (values only, not keys)
-  - AbstractSet
-  - Base.Generator
-  - Expr
-- Leaves non-numeric “atoms” unchanged (strings, symbols, chars, types).
-- Irrational constants (e.g. pi) are converted to Float64 before processing.
+### Relative threshold
 
-nchop/nchop!: recursively rounds using `Base.round` with `digits` or `sigdigits`.
-Positional `args` and other keyword arguments are passed to `round`, for example `nchop(x, RoundUp; digits=3)`.
-If `sigdigits` is given, `digits` is ignored.
+With `rtol`, the threshold is relative to the largest finite absolute value of all numbers in `x`.
+The threshold is `max(eps, rtol * m)`, where `m` is that value. With `rtol`, the default for `eps` is zero.
 
-## Mutation and copying
-
-- zchop returns a transformed copy; does not mutate input (mutable children are copied appropriately).
-- zchop! mutates arrays, dicts, and sets in place; returns transformed tuples/generators/ranges while mutating any contained mutable arrays/dicts/sets.
-  For immutable inputs, use the return value: `x = zchop!(x)`.
-
-### Comments
-
-* `zchop` trims noise only from numbers that should be zero.
-* `nchop` trims noise from non-zero numbers as well.
-* `zchop` is often more than 10 times faster than `nchop`.
-* `zchop` and `nchop` are meant to be used at the command line or notebook for convenience
-* `zchop` is also meant to be efficient at trimming zeros after creating, but before returning, objects in functions.
-
-### Implementing methods for `zchop` and `nchop` for your types
-
-It should be enough to implement a method for `ZChop.applyf!`. See its docstring.
-
-### Examples `zchop`
-
-See also this [Jupyter notebook](https://github.com/jlapeyre/ZChop.jl/blob/main/Notebooks/ZChop.ipynb)
-for more examples.
+## Examples
 
 ```julia
 julia> using ZChop
@@ -79,31 +53,40 @@ julia> zchop(1e-15)
 julia> zchop(complex(1.0, 1e-15))
 1.0 + 0.0im
 
+julia> zchop(1f-6)
+0.0f0
+
+julia> zchop([1.0, 1e-15, 1e-3], 1e-2)
+3-element Vector{Float64}:
+ 1.0
+ 0.0
+ 0.0
+
+julia> zchop([1e6, 1e-5, 2.0]; rtol=1e-10)
+3-element Vector{Float64}:
+ 1.0e6
+ 0.0
+ 2.0
+
 julia> zchop((a = 1e-15, b = 2.0))
 (a = 0.0, b = 2.0)
 
+julia> zchop([[1e-16, 1.0], [2.0, 3e-15]])
+2-element Vector{Vector{Float64}}:
+ [0.0, 1.0]
+ [2.0, 0.0]
+
 julia> zchop(Dict(0 => 1e-15, 1 => 1e-8))
-Dict(0 => 0.0, 1 => 1.0e-8)
-
-julia> zchop(:(1 + 1e-16))
-:(1 + 0.0)
-
-julia> g = (i + 1e-15 for i in 1:3); collect(zchop(g))
-[1.0, 2.0, 3.0]
+Dict{Int64, Float64} with 2 entries:
+  1 => 1.0e-8
+  0 => 0.0
 
 julia> zchop(pi), zchop(pi, 4)
 (3.141592653589793, 0.0)
-
-julia> zchop(Set([1e-16, 2.0]))
-Set{Float64} with 2 elements:
-  2.0
-  0.0
 ```
 
 ```julia
 julia> using FFTW
-
-julia> using ZChop
 
 julia> res = ifft(fft([2,1,1,0,0,0,0]))
 7-element Vector{ComplexF64}:
@@ -142,86 +125,95 @@ julia> zchop(res)
   1.0 + 0.0im
 ```
 
+For sparse arrays, entries that become zero are no longer stored.
+
 ```julia
 julia> using SparseArrays
 
-julia> a = sparse([ [1.0,1e-16]  [1e-16, 1.0]])
+julia> a = sparse([[1.0, 1e-16] [1e-16, 1.0]])
 2×2 SparseMatrixCSC{Float64, Int64} with 4 stored entries:
  1.0      1.0e-16
  1.0e-16  1.0
 
 julia> zchop(a)
-2×2 SparseMatrixCSC{Float64, Int64} with 4 stored entries:
- 1.0  0.0
- 0.0  1.0
-
-julia> dropzeros!(zchop(a))
 2×2 SparseMatrixCSC{Float64, Int64} with 2 stored entries:
  1.0   ⋅
   ⋅   1.0
 ```
 
-For `SparseMatrixCSC` and `SparseVector`, only the stored entries are processed.
-Entries that become zero remain stored. Use `dropzeros!` to remove them.
+`zchop` only replaces numbers that are close to zero. `nchop` rounds all numbers.
 
 ```julia
-julia> a = Any[ [1e-15, "dog", (BigFloat(10.0))^-15, complex(1e-15,1), 1 // 10^15],
-         [[2,3] [4,1e-15]] ];
+julia> nchop(1.0 + 1e-15)
+1.0
 
-julia> zchop(a)
-2-element Vector{Any}:
- Any[0.0, "dog", 0.0, 0.0 + 1.0im, 0//1]
- [2.0 4.0; 3.0 0.0]
-```
+julia> nchop([pi, 2.0]; digits=3)
+2-element Vector{Float64}:
+ 3.142
+ 2.0
 
-### Examples `nchop`
+julia> nchop(123.456; sigdigits=2)
+120.0
 
-```julia
 julia> x = [7.401486830834377e-17 + 3.700743415417188e-17im
-    8.26024732898714e-17 + 7.020733317042351e-17im
-      0.9999999999999997 + 1.0000000000000002im
- -1.0177044392397268e-16 - 6.476300976980079e-17im
-                     0.0 - 7.401486830834377e-17im
- -4.5595039135699516e-17 - 2.1823706978711105e-16im
-  1.2952601953960158e-16 + 0.0im
- -2.1079998571544233e-16 + 5.303212320736824e-17im
-                     0.0 - 7.401486830834377e-17im
-  -6.476300976980079e-17 + 2.498001805406602e-16im
-   7.401486830834377e-17 - 1.4802973661668753e-16im
-   1.7379255156127046e-16 + 2.0982745100975517e-17im]
+              0.9999999999999997 + 1.0000000000000002im
+         -1.0177044392397268e-16 - 6.476300976980079e-17im];
 
 julia> nchop(x)
-12-element Vector{ComplexF64}:
-  0.0 + 0.0im
+3-element Vector{ComplexF64}:
   0.0 + 0.0im
   1.0 + 1.0im
  -0.0 - 0.0im
-  0.0 - 0.0im
- -0.0 - 0.0im
-  0.0 + 0.0im
- -0.0 + 0.0im
-  0.0 - 0.0im
- -0.0 + 0.0im
-  0.0 - 0.0im
-  0.0 + 0.0im
 ```
 
-## Notes and edge cases
+## Details
 
-- Rational, BigInt, BigFloat are supported.
-- Bool, Regex, strings, symbols, chars, types are unchanged.
-- Passing a type as the first argument to round (e.g. round(Int, ...)) is not supported via nchop/nchop!.
-- `zchop` preserves the type of the numbers.  For instance, complex numbers
-  with imaginary part near zero are not replaced with real numbers.
-  An exception is `Irrational` numbers, which are converted to floating point.
-- `nchop` returns integers as floating point numbers, e.g. `nchop(1) == 1.0`.
-- Numbers that are not `Real` or `Complex` (for example quantities with units) are left unchanged.
-- In an `Expr`, all numbers are processed, including integer literals. For example, `zchop(:(x^2), 3) == :(x^0)`.
-- Several elements of a set may be replaced by the same value, so the result may have fewer elements.
-- Other iterable types are handled by `map`, which typically returns an `Array`.
-  For example `zchop(1e-16 => 2.0) == [0.0, 2.0]` and `zchop(Ref(1e-16))` returns a zero-dimensional array.
+- `zchop` and `nchop` return a new object and do not modify `x`.
+- `zchop!` and `nchop!` modify arrays and dictionaries in place, including arrays and dictionaries nested in them.
+  Tuples nested in them are replaced by new tuples.
+- Only dictionary values are processed, not keys.
+- The type of the numbers is preserved. For instance, complex numbers with imaginary part near zero
+  are not replaced with real numbers.
+  `Irrational` numbers, such as `pi`, are converted to floating point.
+- `NaN` and `missing` are returned unchanged.
+- `nchop` returns integers unchanged.
+- Ranges are returned as `Vector`s.
+- Other values, for example strings, sets, or number types other than `Real` and `Complex`, throw a `MethodError`.
+- Passing a type as the first argument to `round`, as in `round(Int, x)`, is not supported by `nchop`.
 
-## Testing and QA
+### Other containers
+
+Use the usual Julia idioms for containers that are not supported directly:
+
+```julia
+Set(zchop(x) for x in s)           # Set
+(zchop(x) for x in g)              # Lazy generator
+zchop(p.first) => zchop(p.second)  # Pair
+```
+
+### Supporting other number types
+
+To support another number type, define methods for `ZChop.zchop(x::MyType, eps=nothing)` and
+`ZChop.nchop(x::MyType, args...; kwargs...)`. The container methods then work for your type as well.
+
+## Changes in version 1.0
+
+Version 1.0 has breaking changes. In earlier versions, `zchop` and `nchop` recursed into almost anything,
+and returned values they could not handle unchanged.
+
+- The default threshold depends on the number type (`100 * eps(T)`), rather than being `1e-14` for all types.
+  For `Float64` it changes from `1e-14` to `2.2e-14`. `ZChop.ZEPS` and `ZChop.NDIGITS` are removed.
+  Use `ZChop.default_eps` and `ZChop.default_digits`.
+- `zchop` and `nchop` no longer recurse into `Set`, `Expr`, generators, `Pair`, or other iterable objects.
+- Strings, symbols, and other non-numbers throw a `MethodError`, rather than being returned unchanged.
+  This includes non-numbers inside arrays. Number types other than `Real` and `Complex` also throw.
+- `zchop!` and `nchop!` work only on arrays and dictionaries. Use `zchop` for immutable values.
+- `nchop` returns integers unchanged. Previously they were converted to floating point.
+- For sparse arrays, entries that become zero are dropped.
+- `ZChop.applyf!` is removed. To support a new type, add methods to `zchop` and `nchop`.
+- New: the keyword argument `rtol`.
+
+## Testing
 
 ```julia
 pkg> test ZChop
